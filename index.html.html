@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="am">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ኮብራ Admin Control Panel</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+    .wrap { max-width: 1180px; margin: 24px auto; padding: 0 16px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+    h1, h2, h3 { margin: 0 0 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input, select, button { padding: 9px 12px; border-radius: 8px; border: 1px solid #475569; font-size: 14px; }
+    input, select { background: #0f172a; color: #f8fafc; }
+    button { cursor: pointer; font-weight: 600; background: #2563eb; color: #fff; border: none; }
+    button.warn { background: #d97706; }
+    button.danger { background: #dc2626; }
+    button.ok { background: #16a34a; }
+    button.ghost { background: #334155; }
+    button.activeTab { background: #0284c7; outline: 2px solid #7dd3fc; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+    th, td { border-bottom: 1px solid #334155; padding: 10px 8px; text-align: left; vertical-align: top; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; display: inline-block; }
+    .blocked { background: #7f1d1d; color: #fecaca; }
+    .active { background: #14532d; color: #bbf7d0; }
+    .muted { color: #94a3b8; font-size: 13px; }
+    .err { color: #fca5a5; font-size: 13px; }
+    .okText { color: #86efac; font-size: 13px; }
+    .stats { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+    .pill { background: #0f172a; border: 1px solid #334155; border-radius: 999px; padding: 5px 12px; font-size: 13px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card" id="loginCard">
+      <h1>ኮብራ Admin Control Panel</h1>
+      <p class="muted">በ Owner መለያ (<code>nellyanderson253@gmail.com</code>) ብቻ ይግቡ።</p>
+      <div class="row">
+        <input id="emailInput" type="email" value="nellyanderson253@gmail.com" placeholder="Owner Email" />
+        <input id="passInput" type="password" placeholder="Password" />
+        <button id="loginBtn">ግባ (Login)</button>
+      </div>
+      <p id="loginMsg" class="muted"></p>
+    </div>
+
+    <div class="hidden" id="panelCard">
+      <div class="card">
+        <div class="row" style="justify-content: space-between;">
+          <div>
+            <h2>የጭነትና የተጠቃሚ መቆጣጠሪያ</h2>
+            <div class="muted" id="ownerInfo"></div>
+          </div>
+          <button class="ghost" id="logoutBtn">ውጣ</button>
+        </div>
+
+        <div class="row" style="margin-top: 12px;">
+          <button class="ghost activeTab" data-sub="drivers">drivers (ባለመኪኖች)</button>
+          <button class="ghost" data-sub="jobs">jobs (ጭነቶች)</button>
+          <button class="ghost" data-sub="shippers">shippers (ባለጭነቶች)</button>
+          <button class="ghost" data-sub="users">root/users</button>
+          <button id="refreshBtn">አድስ (Refresh)</button>
+        </div>
+
+        <div class="row" style="margin-top: 12px;">
+          <input id="searchInput" type="text" placeholder="በስልክ ቁጥር፣ በስም ወይም በታርጋ ፈልግ..." style="min-width: 300px;" />
+          <select id="statusFilter">
+            <option value="ALL">ሁሉም ሁኔታ</option>
+            <option value="ACTIVE">ACTIVE ብቻ</option>
+            <option value="BLOCKED">BLOCKED ብቻ</option>
+            <option value="PAID">PAID ብቻ</option>
+            <option value="PENDING">PENDING ብቻ</option>
+          </select>
+        </div>
+
+        <div class="stats" id="statsBar"></div>
+        <p id="statusMsg" class="muted"></p>
+      </div>
+
+      <div class="card">
+        <h3 id="tableTitle">drivers</h3>
+        <div style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>ID / ስም</th>
+                <th>ስልክ / ታርጋ / መረጃ</th>
+                <th>የባለጭነቱ ስልክ (Auto)</th>
+                <th>ክፍያ (Manual)</th>
+                <th>ሁኔታ & ማስጠንቀቂያ</th>
+                <th>እርምጃዎች</th>
+              </tr>
+            </thead>
+            <tbody id="rowsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import { getFirestore, collection, getDocs, doc, getDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    const OWNER_EMAIL = "nellyanderson253@gmail.com";
+    const OWNER_UID = "h2pkRuUqSDRJSx75gEwpJyF1ZKk2";
+    const APP_ID = "cobra-app-44f95";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBDu0pE95Ex6Rat92JXQOYFCXJNr9lkjp8",
+      authDomain: "cobra-app-44f95.firebaseapp.com",
+      projectId: "cobra-app-44f95",
+      storageBucket: "cobra-app-44f95.firebasestorage.app",
+      messagingSenderId: "159996660219",
+      appId: "1:159996660219:web:0e4a183bf9924fa34ae35e",
+      measurementId: "G-V5Z8ZDBYMX"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const loginCard = document.getElementById("loginCard");
+    const panelCard = document.getElementById("panelCard");
+    const loginMsg = document.getElementById("loginMsg");
+    const statusMsg = document.getElementById("statusMsg");
+    const statsBar = document.getElementById("statsBar");
+    const ownerInfo = document.getElementById("ownerInfo");
+    const rowsBody = document.getElementById("rowsBody");
+    const searchInput = document.getElementById("searchInput");
+    const statusFilter = document.getElementById("statusFilter");
+    const tableTitle = document.getElementById("tableTitle");
+
+    let currentSub = "drivers";
+    let cachedRows = [];
+    let shippersMap = {};
+
+    function getColRef(sub = currentSub) {
+      if (sub === "users") return collection(db, "users");
+      return collection(db, "artifacts", APP_ID, "public", "data", sub);
+    }
+
+    function getDocRef(id, sub = currentSub) {
+      if (sub === "users") return doc(db, "users", id);
+      return doc(db, "artifacts", APP_ID, "public", "data", sub, id);
+    }
+
+    function setStatus(text, isError = false, isOk = false) {
+      statusMsg.className = isError ? "err" : (isOk ? "okText" : "muted");
+      statusMsg.textContent = text;
+    }
+
+    document.getElementById("loginBtn").addEventListener("click", async () => {
+      loginMsg.className = "muted";
+      loginMsg.textContent = "በመግባት ላይ...";
+      try {
+        const email = document.getElementById("emailInput").value.trim();
+        const pass = document.getElementById("passInput").value;
+        await signInWithEmailAndPassword(auth, email, pass);
+      } catch (e) {
+        loginMsg.className = "err";
+        loginMsg.textContent = "መግባት አልተቻለም: " + e.message;
+      }
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", () => signOut(auth));
+    document.getElementById("refreshBtn").addEventListener("click", loadData);
+    searchInput.addEventListener("input", renderRows);
+    statusFilter.addEventListener("change", renderRows);
+
+    document.querySelectorAll("[data-sub]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        currentSub = btn.getAttribute("data-sub");
+        document.querySelectorAll("[data-sub]").forEach(b => b.classList.remove("activeTab"));
+        btn.classList.add("activeTab");
+        tableTitle.textContent = currentSub;
+        statusFilter.value = "ALL";
+        loadData();
+      });
+    });
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        loginCard.classList.remove("hidden");
+        panelCard.classList.add("hidden");
+        return;
+      }
+      try {
+        const ownerSnap = await getDoc(doc(db, "users", OWNER_UID));
+        const isOwner = user.email === OWNER_EMAIL && ownerSnap.exists() && ownerSnap.data().role === "owner";
+        if (!isOwner) {
+          loginMsg.className = "err";
+          loginMsg.textContent = "ይህ መለያ የ Owner ፍቃድ የለውም።";
+          await signOut(auth);
+          return;
+        }
+      } catch (_) {}
+      loginCard.classList.add("hidden");
+      panelCard.classList.remove("hidden");
+      ownerInfo.textContent = `Owner: ${user.email} | UID: ${user.uid}`;
+      await loadData();
+    });
+
+    async function loadShippersMap() {
+      shippersMap = {};
+      try {
+        const snap = await getDocs(collection(db, "artifacts", APP_ID, "public", "data", "shippers"));
+        snap.forEach(d => {
+          const data = d.data();
+          shippersMap[d.id] = data.phone || data.shipperPhone || data.contactPhone || data.mobile || "";
+        });
+      } catch (_) {}
+    }
+
+    async function loadData() {
+      setStatus("በመጫን ላይ...");
+      await loadShippersMap();
+      const pathLabel = currentSub === "users" ? "users" : `artifacts/${APP_ID}/public/data/${currentSub}`;
+      try {
+        const snap = await getDocs(getColRef(currentSub));
+        cachedRows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        setStatus(`ጠቅላላ በ ${pathLabel}: ${cachedRows.length} ዶክመንቶች`);
+        renderRows();
+      } catch (e) {
+        cachedRows = [];
+        rowsBody.innerHTML = "";
+        statsBar.innerHTML = "";
+        setStatus(`ስህተት በ ${pathLabel}: ${e.message}`, true);
+      }
+    }
+
+    function getShipperPhoneForRow(item) {
+      if (currentSub === "drivers") return "—";
+      const shipperId = item.shipperId || item.ownerId || item.userId || item.createdBy || item.id;
+      return (
+        shippersMap[shipperId] ||
+        shippersMap[item.id] ||
+        item.shipperPhone ||
+        item.contactPhone ||
+        (currentSub === "shippers" ? item.phone : "") ||
+        "—"
+      );
+    }
+
+    function renderStats(rows) {
+      const total = rows.length;
+      const blocked = rows.filter(r => Boolean(r.isBlocked)).length;
+      const paid = rows.filter(r => (r.paymentStatus || "PENDING") === "PAID").length;
+      const pending = total - paid;
+      statsBar.innerHTML = `
+        <span class="pill">ጠቅላላ: <strong>${total}</strong></span>
+        <span class="pill">ACTIVE: <strong>${total - blocked}</strong></span>
+        <span class="pill">BLOCKED: <strong>${blocked}</strong></span>
+        <span class="pill">PAID: <strong>${paid}</strong></span>
+        <span class="pill">PENDING: <strong>${pending}</strong></span>
+      `;
+    }
+
+    function renderRows() {
+      const q = searchInput.value.trim().toLowerCase();
+      const filterVal = statusFilter.value;
+
+      const filtered = cachedRows.filter(r => {
+        const isBlocked = Boolean(r.isBlocked);
+        const pay = r.paymentStatus || "PENDING";
+        const matchesQuery = !q || JSON.stringify(r).toLowerCase().includes(q);
+        const matchesStatus =
+          filterVal === "ALL" ||
+          (filterVal === "BLOCKED" && isBlocked) ||
+          (filterVal === "ACTIVE" && !isBlocked) ||
+          (filterVal === "PAID" && pay === "PAID") ||
+          (filterVal === "PENDING" && pay === "PENDING");
+        return matchesQuery && matchesStatus;
+      });
+
+      renderStats(filtered);
+      rowsBody.innerHTML = "";
+
+      filtered.forEach(item => {
+        const shipperPhone = getShipperPhoneForRow(item);
+        const isBlocked = Boolean(item.isBlocked);
+        const paymentStatus = item.paymentStatus || "PENDING";
+        const warnText = item.warningMessage || "";
+        const nameOrTitle = item.name || item.fullName || item.title || item.origin || item.id;
+        const details = [
+          item.phone,
+          item.plate,
+          item.plateNumber,
+          item.vehicleType,
+          item.origin,
+          item.destination,
+          item.price
+        ].filter(Boolean).join(" • ");
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${escapeHtml(nameOrTitle)}</strong><div class="muted">${escapeHtml(item.id)}</div></td>
+          <td>${escapeHtml(details || "—")}</td>
+          <td><strong>${escapeHtml(shipperPhone)}</strong></td>
+          <td>
+            <select data-pay="${escapeHtml(item.id)}">
+              <option value="PENDING" ${paymentStatus === "PENDING" ? "selected" : ""}>PENDING</option>
+              <option value="PAID" ${paymentStatus === "PAID" ? "selected" : ""}>PAID</option>
+            </select>
+          </td>
+          <td>
+            <span class="badge ${isBlocked ? "blocked" : "active"}">${isBlocked ? "BLOCKED" : "ACTIVE"}</span>
+            <div class="muted">${escapeHtml(warnText)}</div>
+          </td>
+          <td>
+            <div class="row">
+              <button class="warn" data-warn="${escapeHtml(item.id)}">Warning</button>
+              <button class="${isBlocked ? "ok" : "danger"}" data-block="${escapeHtml(item.id)}">${isBlocked ? "Unblock" : "Block"}</button>
+            </div>
+          </td>
+        `;
+        rowsBody.appendChild(tr);
+      });
+
+      rowsBody.querySelectorAll("[data-pay]").forEach(sel => {
+        sel.addEventListener("change", async () => {
+          const id = sel.getAttribute("data-pay");
+          try {
+            await updateDoc(getDocRef(id), { paymentStatus: sel.value });
+            const row = cachedRows.find(r => r.id === id);
+            if (row) row.paymentStatus = sel.value;
+            renderStats(cachedRows);
+            setStatus(`የ ${id} ክፍያ ወደ ${sel.value} ተቀይሯል።`, false, true);
+          } catch (e) {
+            setStatus(`ክፍያ ማዘምን አልተቻለም: ${e.message}`, true);
+          }
+        });
+      });
+
+      rowsBody.querySelectorAll("[data-warn]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const id = btn.getAttribute("data-warn");
+          const msg = prompt("የማስጠንቀቂያ መልዕክት ያስገቡ:", "ክፍያ ስላልተረጋገጠ እባክዎ ባለቤቱን ያነጋግሩ።");
+          if (msg === null) return;
+          try {
+            await updateDoc(getDocRef(id), { warningMessage: msg });
+            await loadData();
+            setStatus(`የ ${id} ማስጠንቀቂያ ተልኳል።`, false, true);
+          } catch (e) {
+            setStatus(`ማስጠንቀቂያ ማስቀመጥ አልተቻለም: ${e.message}`, true);
+          }
+        });
+      });
+
+      rowsBody.querySelectorAll("[data-block]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const id = btn.getAttribute("data-block");
+          const current = cachedRows.find(r => r.id === id);
+          const nextBlocked = !Boolean(current?.isBlocked);
+          try {
+            await updateDoc(getDocRef(id), {
+              isBlocked: nextBlocked,
+              status: nextBlocked ? "BLOCKED" : "ACTIVE"
+            });
+            await loadData();
+            setStatus(`የ ${id} ሁኔታ ወደ ${nextBlocked ? "BLOCKED" : "ACTIVE"} ተቀይሯል።`, false, true);
+          } catch (e) {
+            setStatus(`ሁኔታ ማዘምን አልተቻለም: ${e.message}`, true);
+          }
+        });
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "").replace(/[&<>"']/g, m => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
+    }
+  </script>
+</body>
+</html>
